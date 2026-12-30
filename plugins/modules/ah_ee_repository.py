@@ -233,6 +233,9 @@ def main():
             "exclude_tags",
         ):
             field_val = module.params.get(field_name)
+            # Hub defaults exclude_tags to ["*-source"] when the list is empty.
+            if field_name in ("include_tags", "exclude_tags") and not field_val:
+                continue
             new_fields[field_name] = field_val
 
         remote = AHUIEERemote(module)
