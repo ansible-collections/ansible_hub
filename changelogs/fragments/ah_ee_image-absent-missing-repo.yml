@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - ah_ee_image - return ``changed=false`` when ``state=absent`` and the execution environment repository is already gone (https://redhat.atlassian.net/browse/AAP-103803).

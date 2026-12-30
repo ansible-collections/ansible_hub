@@ -128,8 +128,10 @@ def main():
     # API (GET): /pulp/api/v3/distributions/container/container/?name=<name>
     repository_pulp.get_object(name)
 
-    # The repository must exist.
+    # Absent is already satisfied when the repository is gone.
     if not repository_pulp.exists:
+        if state == "absent":
+            module.exit_json(name=name, tag=tag, type="image", changed=False)
         module.fail_json(msg="The {repository} repository does not exist.".format(repository=name))
 
     # Process the object from the UI API
