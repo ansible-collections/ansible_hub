@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - ah_ee_repository - do not send empty ``include_tags`` or ``exclude_tags`` lists, so a repeat run with ``registry`` and ``upstream_name`` no longer reports ``changed`` (https://redhat.atlassian.net/browse/AAP-90557).
