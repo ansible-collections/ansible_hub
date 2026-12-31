@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - ah_api_module - Skip the legacy Hub UI login and logout when a token is supplied and Hub is 4.12 or newer, and send that token as a Bearer credential. Hub 4.12 answers ``api/galaxy/_ui/v1/auth/login/`` with HTTP 502 before the token can be used. Earlier Hub versions keep the existing login and ``Token`` header (https://issues.redhat.com/browse/AAP-100246).

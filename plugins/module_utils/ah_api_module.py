@@ -122,6 +122,8 @@ class AHAPIModule(AnsibleModule):
     oauth_token = None
     path_prefix = "galaxy"
     authenticated = False
+    # Hub 4.12+ Gateway tokens must not call the legacy UI login or logout.
+    gateway_token_auth = False
     behind_resource_server = False
 
     def __init__(self, argument_spec, direct_params=None, **kwargs):
@@ -186,8 +188,10 @@ class AHAPIModule(AnsibleModule):
         self.ui_v2_path_prefix = "{galaxy_prefix}/_ui/v2".format(galaxy_prefix=self.galaxy_path_prefix)
         self.plugin_path_prefix = "{galaxy_prefix}/v3/plugin".format(galaxy_prefix=self.galaxy_path_prefix)
         self.ah_logout_path = os.getenv("AH_LOGOUT_PATH", None)
+        self.gateway_token_auth = False
         self.authenticate()
-        self.server_version = self.get_server_version()
+        if getattr(self, "server_version", None) is None:
+            self.server_version = self.get_server_version()
         if self.server_version < "4.6":
             self.pulp_path_prefix = "/pulp/api/v3"
         else:
@@ -478,8 +482,31 @@ class AHAPIModule(AnsibleModule):
             return response["json"]["detail"]
         return ""
 
+    def _gateway_token_version(self):
+        """Return the Hub version when a token must use Gateway authentication.
+
+        Hub 4.12 (AAP 2.7) answers the legacy UI login with HTTP 502. A supplied
+        token is a Gateway token and is kept as a Bearer credential only when
+        the server reports that version. Any other result leaves the session
+        unchanged so the existing login path still runs.
+        """
+        self.session.headers.update({"Authorization": "Bearer {0}".format(self.oauth_token)})
+        version = self.get_server_version(required=False)
+        if version is not None and version >= Version("4.12"):
+            return version
+        self.session.headers.pop("Authorization", None)
+        return None
+
     def authenticate(self):
         """Authenticate with the API."""
+
+        if self.oauth_token:
+            version = self._gateway_token_version()
+            if version is not None:
+                self.server_version = version
+                self.authenticated = True
+                self.gateway_token_auth = True
+                return
 
         url = self.build_ui_url("auth/login")
         try:
@@ -530,14 +557,16 @@ class AHAPIModule(AnsibleModule):
         if not self.authenticated:
             return
 
-        if self.ah_logout_path:
-            url = self._build_url("/api", self.ah_logout_path.split("/api/")[1])
-        else:
-            url = self.build_ui_url("auth/logout")
-        try:
-            self.make_request_raw_reponse("POST", url)
-        except AHAPIModuleError:
-            pass
+        # Gateway token auth never opened a Hub UI session.
+        if not self.gateway_token_auth:
+            if self.ah_logout_path:
+                url = self._build_url("/api", self.ah_logout_path.split("/api/")[1])
+            else:
+                url = self.build_ui_url("auth/logout")
+            try:
+                self.make_request_raw_reponse("POST", url)
+            except AHAPIModuleError:
+                pass
         self.headers = {
             "referer": self.host,
             "Content-Type": "application/json",
@@ -583,9 +612,12 @@ class AHAPIModule(AnsibleModule):
             # Indicates standalone galaxy
             return "/api/{prefix}".format(prefix=self.path_prefix.strip("/"))
 
-    def get_server_version(self):
+    def get_server_version(self, required=True):
         """Return the automation hub/galaxy server version.
 
+        :param required: When false, return None if the version cannot be read
+                         instead of failing the module. Authentication uses that
+                         to decide whether the legacy UI login is still required.
         :return: the server Version("4.2.5") for example or Version("0") if
                  that information is not available.
         :rtype: Version
@@ -594,8 +626,12 @@ class AHAPIModule(AnsibleModule):
         try:
             response = self.make_request("GET", url)
         except AHAPIModuleError as e:
+            if not required:
+                return None
             self.fail_json(msg="Error while getting server version: {error}".format(error=e))
         if response["status_code"] != 200:
+            if not required:
+                return None
             error_msg = self.extract_error_msg(response)
             if error_msg:
                 fail_msg = "Unable to get server version: {code}: {error}".format(code=response["status_code"], error=error_msg)
